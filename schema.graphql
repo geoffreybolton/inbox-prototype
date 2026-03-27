@@ -1,0 +1,1272 @@
+type Account {
+  id: ID
+  type: String
+  provider: String @search(by: [hash])
+  providerAccountId: String @search(by: [hash])
+  refreshToken: String
+  expires_at: Int64
+  accessToken: String
+  token_type: String
+  refresh_token: String
+  access_token: String
+  scope: String
+  id_token: String
+  session_state: String
+  user: User @hasInverse(field: "accounts")
+}
+
+type FacebookAccount {
+  id: ID!
+  facebookId: String! @id # Unique ID from Facebook
+  accessToken: String
+  category: String
+  name: String
+  tasks: [String]
+  categoryList: [FacebookCategory] @hasInverse(field: "facebookAccount")
+  user: User @hasInverse(field: "facebookAccounts")
+}
+
+type FacebookCategory {
+  id: ID!
+  facebookId: String! @id
+  name: String
+  facebookAccount: FacebookAccount
+}
+
+type Session {
+  id: ID
+  sessionToken: String! @search(by: [hash])
+  expires: DateTime!
+  user: User @hasInverse(field: "sessions")
+  refreshToken: String @search(by: [hash])
+}
+
+"""
+Any authenticated caller can add a user. By default, users can read and update only their own
+profile. Global "owner" or "admin" can read, update, or delete any profile; everyone else cannot
+delete profiles.
+"""
+type User
+  @auth(
+    query: {
+      or: [
+        {
+          rule: """
+          query ($userId: ID!) {
+            queryUser(filter: { id: [$userId] }) {
+              id
+            }
+          }
+          """
+        }
+        {
+          and: [
+            { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+          ]
+        }
+      ]
+    }
+    add: { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+    update: {
+      or: [
+        {
+          rule: """
+          query ($userId: ID!) {
+            queryUser(filter: { id: [$userId] }) {
+              id
+            }
+          }
+          """
+        }
+        {
+          and: [
+            { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+          ]
+        }
+      ]
+    }
+    delete: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+  ) {
+  id: ID!
+  botIdentifier: String @id
+  name: String @search(by: [term])
+  email: String @search(by: [hash])
+  hashedPassword: String
+  emailVerified: DateTime
+  facebookAccounts: [FacebookAccount] @hasInverse(field: "user")
+  image: String
+  accounts: [Account] @hasInverse(field: "user")
+  sessions: [Session] @hasInverse(field: "user")
+  messages: [Message] @hasInverse(field: "sender")
+  receivedWebchatMessages: [WebchatMessage] @hasInverse(field: "recipient")
+  hasSeenLatestMessage: Boolean @search
+  conversations: [Conversation] @hasInverse(field: "participants")
+  userConversations: [UserConversation] @hasInverse(field: "user")
+  permissions: [Permission] @hasInverse(field: "participant")
+  globalPermissions: [GlobalPermission] @hasInverse(field: "participant")
+  roles: [Role] @hasInverse(field: "users")
+  teams: [Team] @hasInverse(field: "users")
+  businessLocations: [BusinessLocation] @hasInverse(field: "users")
+  contacts: [Contact] @hasInverse(field: "userContacts")
+}
+
+type FAQ {
+  id: ID!
+  question: String! @search(by: [fulltext, trigram])
+  answer: String! @search(by: [fulltext])
+  botIdentifier: String! @search(by: [hash])
+  locationId: String! @search(by: [hash])
+}
+
+type Message {
+  id: ID!
+  content: String!
+  sender: User @hasInverse(field: "messages")
+  recipient: User # Optionally, you can also link a message to a conversation or thread
+  webchatUserRecipient: WebchatUser
+  timestamp: DateTime! @search(by: [day])
+  conversation: Conversation @hasInverse(field: "messages")
+  businessLocation: BusinessLocation @hasInverse(field: "messages")
+}
+
+type Attachment {
+  id: ID!
+  filename: String
+  contentType: String
+  data: String # To store small files
+  s3Key: String # E.g. "folder/filename.pdf"
+  emailMessage: EmailMessage @hasInverse(field: "attachments")
+}
+
+type Tag {
+  id: ID!
+  name: String @search(by: [hash])
+  conversations: [Conversation] @hasInverse(field: "tag") # Each conversation can reference multiple conversations
+}
+
+type EmailMessage {
+  id: ID!
+  subject: String
+  content: String! @search(by: [fulltext, trigram])
+  htmlContent: String
+  from: String! # Email address of the sender
+  to: [String!]! # Email addresses of the recipients
+  status: String @search(by: [hash]) # "pending", "sent", "failed"
+  direction: String @search(by: [hash]) # "inbound" or "outbound"
+  timestamp: DateTime! @search(by: [day])
+  attachments: [Attachment] @hasInverse(field: "emailMessage")
+}
+
+type GoogleMessage {
+  id: ID!
+  content: String! @search(by: [fulltext, trigram])
+  requestId: String! @id
+  googleMessageId: String @search(by: [hash])
+  direction: String @search(by: [hash])
+  status: String @search(by: [hash])
+  timestamp: DateTime! @search(by: [day])
+}
+
+type BMWebhookSecret {
+  id: ID!
+  agentId: String! @search(by: [hash])
+  webhookSecret: String!
+  brandId: String
+  customerUserId: String
+}
+
+type Contact {
+  id: ID!
+  user: User
+  webchatUser: WebchatUser
+  crmContact: crmContact
+  displayName: String
+  avatarUrl: String
+  createdAt: DateTime
+  updatedAt: DateTime
+  userContacts: User @hasInverse(field: "contacts")
+}
+
+"""
+Direct conversations: Global "owner" can access all direct conversations. Global "admin" can access
+all direct conversations except those that include a global "owner" participant, unless the admin
+is a participant of that conversation. Users with role "user" and non-global "admin" may access
+a direct conversation when they have a Permission with canManage and canView that's tied to that
+conversation or its business location. Otherwise, access requires being a participant of the
+direct conversation.
+
+Group conversations: Global "owner" or "admin" users can access all group conversations. Users with
+role "user" or a non-global "admin" may access a group conversation when they have a Permission
+that grants both canManage and canView on that conversation or its business location. Otherwise,
+access requires being on the conversation team within the same business location, and the request
+must be authenticated.
+"""
+type Conversation
+  @auth(
+    query: {
+      or: [
+        {
+          and: [
+            { rule: """{ $role: { eq: "owner" } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(filter: { type: { eq: "direct" } }) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $role: { eq: "admin" } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    not: {
+                      participants: {
+                        roles: {
+                          name: { eq: "owner" }
+                          global: true
+                        }
+                      }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              or: [
+                { rule: """{ $role: { eq: "user" } }""" }
+                {
+                  and: [
+                    { rule: """{ $role: { eq: "admin" } }""" }
+                    { rule: """{ $global: { eq: "false" } }""" }
+                  ]
+                }
+              ]
+            }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    permissions: {
+                      canManage: true
+                      canView: true
+                      participant: { id: [$userId] }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              or: [
+                { rule: """{ $role: { eq: "user" } }""" }
+                {
+                  and: [
+                    { rule: """{ $role: { eq: "admin" } }""" }
+                    { rule: """{ $global: { eq: "false" } }""" }
+                  ]
+                }
+              ]
+            }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    businessLocation: {
+                      permissions: {
+                        canManage: true
+                        canView: true
+                        participant: { id: [$userId] }
+                      }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    participants: { id: [$userId] }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(filter: { type: { eq: "group" } }) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              or: [
+                { rule: """{ $role: { eq: "user" } }""" }
+                {
+                  and: [
+                    { rule: """{ $role: { eq: "admin" } }""" }
+                    { rule: """{ $global: { eq: "false" } }""" }
+                  ]
+                }
+              ]
+            }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "group" }
+                    permissions: {
+                      canManage: true
+                      canView: true
+                      participant: { id: [$userId] }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              or: [
+                { rule: """{ $role: { eq: "user" } }""" }
+                {
+                  and: [
+                    { rule: """{ $role: { eq: "admin" } }""" }
+                    { rule: """{ $global: { eq: "false" } }""" }
+                  ]
+                }
+              ]
+            }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "group" }
+                    businessLocation: {
+                      permissions: {
+                        canManage: true
+                        canView: true
+                        participant: { id: [$userId] }
+                      }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "group" }
+                    team: { users: { id: [$userId] } }
+                    businessLocation: { users: { id: [$userId] } }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+      ]
+    }
+    add: {
+      or: [
+        {
+          and: [
+            { rule: """{ $role: { eq: "owner" } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(filter: { type: { eq: "direct" } }) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $role: { eq: "admin" } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    not: {
+                      participants: {
+                        roles: {
+                          name: { eq: "owner" }
+                          global: true
+                        }
+                      }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              or: [
+                { rule: """{ $role: { eq: "user" } }""" }
+                {
+                  and: [
+                    { rule: """{ $role: { eq: "admin" } }""" }
+                    { rule: """{ $global: { eq: "false" } }""" }
+                  ]
+                }
+              ]
+            }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    permissions: {
+                      canManage: true
+                      canView: true
+                      participant: { id: [$userId] }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              or: [
+                { rule: """{ $role: { eq: "user" } }""" }
+                {
+                  and: [
+                    { rule: """{ $role: { eq: "admin" } }""" }
+                    { rule: """{ $global: { eq: "false" } }""" }
+                  ]
+                }
+              ]
+            }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    businessLocation: {
+                      permissions: {
+                        canManage: true
+                        canView: true
+                        participant: { id: [$userId] }
+                      }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    participants: { id: [$userId] }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(filter: { type: { eq: "group" } }) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "group" }
+                    team: { users: { id: [$userId] } }
+                    businessLocation: { users: { id: [$userId] } }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+      ]
+    }
+    update: {
+      or: [
+        {
+          and: [
+            { rule: """{ $role: { eq: "owner" } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(filter: { type: { eq: "direct" } }) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $role: { eq: "admin" } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    not: {
+                      participants: {
+                        roles: {
+                          name: { eq: "owner" }
+                          global: true
+                        }
+                      }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              or: [
+                { rule: """{ $role: { eq: "user" } }""" }
+                {
+                  and: [
+                    { rule: """{ $role: { eq: "admin" } }""" }
+                    { rule: """{ $global: { eq: "false" } }""" }
+                  ]
+                }
+              ]
+            }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    permissions: {
+                      canManage: true
+                      canView: true
+                      participant: { id: [$userId] }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              or: [
+                { rule: """{ $role: { eq: "user" } }""" }
+                {
+                  and: [
+                    { rule: """{ $role: { eq: "admin" } }""" }
+                    { rule: """{ $global: { eq: "false" } }""" }
+                  ]
+                }
+              ]
+            }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    businessLocation: {
+                      permissions: {
+                        canManage: true
+                        canView: true
+                        participant: { id: [$userId] }
+                      }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    participants: { id: [$userId] }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(filter: { type: { eq: "group" } }) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "group" }
+                    team: { users: { id: [$userId] } }
+                    businessLocation: { users: { id: [$userId] } }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+      ]
+    }
+    delete: {
+      or: [
+        {
+          and: [
+            { rule: """{ $role: { eq: "owner" } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(filter: { type: { eq: "direct" } }) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $role: { eq: "admin" } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    not: {
+                      participants: {
+                        roles: {
+                          name: { eq: "owner" }
+                          global: true
+                        }
+                      }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              or: [
+                { rule: """{ $role: { eq: "user" } }""" }
+                {
+                  and: [
+                    { rule: """{ $role: { eq: "admin" } }""" }
+                    { rule: """{ $global: { eq: "false" } }""" }
+                  ]
+                }
+              ]
+            }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    permissions: {
+                      canManage: true
+                      canView: true
+                      participant: { id: [$userId] }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              or: [
+                { rule: """{ $role: { eq: "user" } }""" }
+                {
+                  and: [
+                    { rule: """{ $role: { eq: "admin" } }""" }
+                    { rule: """{ $global: { eq: "false" } }""" }
+                  ]
+                }
+              ]
+            }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    businessLocation: {
+                      permissions: {
+                        canManage: true
+                        canView: true
+                        participant: { id: [$userId] }
+                      }
+                    }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "direct" }
+                    participants: { id: [$userId] }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+            {
+              rule: """
+              query {
+                queryConversation(filter: { type: { eq: "group" } }) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+        {
+          and: [
+            { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+            {
+              rule: """
+              query ($userId: ID!) {
+                queryConversation(
+                  filter: {
+                    type: { eq: "group" }
+                    team: { users: { id: [$userId] } }
+                    businessLocation: { users: { id: [$userId] } }
+                  }
+                ) {
+                  id
+                }
+              }
+              """
+            }
+          ]
+        }
+      ]
+    }
+  ) {
+  id: ID!
+  participants: [User] @hasInverse(field: "conversations")
+  webchatParticipants: [WebchatUser] @hasInverse(field: "webchatConversations")
+  messages: [Message] @hasInverse(field: "conversation")
+  webchatMessages: [WebchatMessage] @hasInverse(field: "conversation")
+  type: String! @search(by: [hash]) # "direct" for direct messages, "group" for group messages
+  groupName: String @search(by: [hash]) # null for direct messages
+  groupType: String @search(by: [hash]) # "sales", "service", etc.
+  ongoing: Boolean @search
+  startedAt: DateTime!
+  lastUpdated: DateTime @search(by: [day])
+  lastMessage: String @search(by: [fulltext, trigram])
+  team: Team @hasInverse(field: "conversation")
+  businessLocation: BusinessLocation @hasInverse(field: "conversations")
+  tag: Tag @hasInverse(field: "conversations") # Each conversation references one tag
+  assigned: Boolean @search
+  assignedTo: User
+  userConversations: [UserConversation] @hasInverse(field: "conversation")
+  permissions: [Permission] @hasInverse(field: "conversation")
+}
+
+type UserConversation {
+  id: ID!
+  ucKey: String! @id
+  user: User! @hasInverse(field: "userConversations")
+  conversation: Conversation! @hasInverse(field: "userConversations")
+  hasSeenLatest: Boolean @search
+}
+
+type BulkUpdateResult {
+  updatedCount: Int!
+}
+
+type Mutation {
+  bulkUpdateConversationsReadStatus(
+    userId: ID!,
+    convIds: [ID!]!,
+    hasSeen: Boolean!
+  ): BulkUpdateResult! @lambda
+}
+
+"""
+Permission records are readable by the participant user. Global "owner" or "admin" can read any
+permission, and they are the only roles allowed to create, update, or delete permission objects.
+"""
+type Permission
+  @auth(
+    query: {
+      or: [
+        {
+          rule: """
+          query ($userId: ID!) {
+            queryPermission(filter: { participant: { id: [$userId] } }) {
+              id
+            }
+          }
+          """
+        }
+        {
+          and: [
+            { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+          ]
+        }
+      ]
+    }
+    add: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+    update: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+    delete: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+  ) {
+  id: ID!
+  participant: User! @hasInverse(field: "permissions")
+  conversation: Conversation
+  businessLocation: BusinessLocation
+  canSend: Boolean @search
+  canView: Boolean @search
+  canManage: Boolean @search # For managing conversation or thread
+}
+
+"""
+Global permission records are readable by the participant user. Global "owner" or "admin" can read
+any global permission, and they are the only roles allowed to create, update, or delete global
+permission objects.
+"""
+type GlobalPermission
+  @auth(
+    query: {
+      or: [
+        {
+          rule: """
+          query ($userId: ID!) {
+            queryGlobalPermission(filter: { participant: { id: [$userId] } }) {
+              id
+            }
+          }
+          """
+        }
+        {
+          and: [
+            { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+            { rule: """{ $global: { eq: "true" } }""" }
+          ]
+        }
+      ]
+    }
+    add: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+    update: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+    delete: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+  ) {
+  id: ID!
+  participant: User! @hasInverse(field: "globalPermissions")
+  canManageAllLocations: Boolean @search
+}
+
+"""
+Any authenticated user can read roles. Only users with a global "owner" or "admin" role can create,
+update, or delete roles.
+"""
+type Role
+  @auth(
+    query: { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+    add: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+    update: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+    delete: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+  ) {
+  id: ID!
+  name: String @search(by: [hash])
+  description: String
+  users: [User] @hasInverse(field: "roles")
+  global: Boolean @search
+}
+
+"""
+Any authenticated request can list teams. Only users with a global "owner" or "admin" role can
+create, update, or delete team objects.
+"""
+type Team
+  @auth(
+    query: { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+    add: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+    update: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+    delete: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+  ) {
+  id: ID!
+  title: String
+  conversation: Conversation @hasInverse(field: "team")
+  users: [User] @hasInverse(field: "teams")
+  businessLocation: BusinessLocation @hasInverse(field: "teams")
+}
+
+"""
+Any authenticated request can list business locations. Creating, editing, or deleting a location is
+restricted to users with a global "owner" or "admin" elevated role.
+"""
+type BusinessLocation
+  @auth(
+    query: { rule: """{ $isAuthenticated: { eq: "true" } }""" }
+    add: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+    update: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+    delete: {
+      and: [
+        { rule: """{ $role: { in: ["owner", "admin"] } }""" }
+        { rule: """{ $global: { eq: "true" } }""" }
+      ]
+    }
+  ) {
+  id: ID!
+  name: String
+  address: String
+  phoneNumber: String
+  users: [User] @hasInverse(field: "businessLocations")
+  webchatUsers: [WebchatUser] @hasInverse(field: "businessLocations")
+  messages: [Message] @hasInverse(field: "businessLocation")
+  webchatMessages: [WebchatMessage] @hasInverse(field: "businessLocation")
+  conversations: [Conversation] @hasInverse(field: "businessLocation")
+  teams: [Team] @hasInverse(field: "businessLocation")
+  permissions: [Permission] @hasInverse(field: "businessLocation")
+}
+
+type WebchatSession {
+  id: ID
+  sessionToken: String! @search(by: [hash])
+  expires: DateTime
+  webchatUser: WebchatUser @hasInverse(field: "webchatSessions")
+}
+
+type WebchatUser {
+  id: ID!
+  name: String
+  email: String @search(by: [hash])
+  mobilePhone: String @search(by: [hash])
+  token: String! @search(by: [hash])
+  webchatSessions: [WebchatSession] @hasInverse(field: "webchatUser")
+  webchatMessages: [WebchatMessage] @hasInverse(field: "sender")
+  receivedMessages: [Message] @hasInverse(field: "webchatUserRecipient")
+  webchatConversations: [Conversation] @hasInverse(field: "webchatParticipants")
+  returning: Boolean @search
+  past: Boolean @search
+  businessLocations: [BusinessLocation] @hasInverse(field: "webchatUsers")
+}
+
+type WebchatMessage {
+  id: ID!
+  content: String!
+  sender: WebchatUser! @hasInverse(field: "webchatMessages")
+  recipient: User @hasInverse(field: "receivedWebchatMessages")
+  timestamp: DateTime! @search(by: [day])
+  conversation: Conversation @hasInverse(field: "webchatMessages")
+  businessLocation: BusinessLocation @hasInverse(field: "webchatMessages")
+}
+
+type crmContact {
+  id: ID
+  firstName: String!
+  lastName: String!
+}
+
+type Review {
+  id: ID!
+  googleReviewId: String! @id
+  content: String
+  starRating: String
+}
+
+type Question {
+  id: ID!
+  googleQuestionId: String! @id
+  text: String
+  answers: [Answer] @hasInverse(field: "question")
+}
+
+type Answer {
+  id: ID!
+  googleAnswerId: String! @id
+  text: String
+  question: Question! @hasInverse(field: "answers")
+}
+
+    # Dgraph.Authorization {"VerificationKey":"secret","Header":"X-Hubspark-Auth","Namespace":"https://dgraph.io/jwt/claims","Algo":"HS256"}
